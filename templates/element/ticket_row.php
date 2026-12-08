@@ -55,7 +55,8 @@ $soldOut = empty($maxQty);
               'max' => $maxQty,
               'data-slot-id' => $slot['slot_id'] ?? null,
               'data-slot-pool' => $slot ? $slot['pool'] : null,
-              'data-max-qty' => ($slot && $ticket->max_quantity) ? $ticket->max_quantity : null,
+              // Own cap inside the shared pool (availability, capped by max_quantity); same as ticket-row.js.
+              'data-max-qty' => $slot ? ($ticket->max_quantity ? min((int)$maxQty, (int)$ticket->max_quantity) : (int)$maxQty) : null,
           ]) ?>
           <button class="btn btn-outline-secondary btn-add" type="button" aria-label="<?= __('More') ?>"><i class="fa fa-plus" aria-hidden="true"></i></button>
         </div>
@@ -63,7 +64,7 @@ $soldOut = empty($maxQty);
           <div class="sold-out text-danger fw-bold"><?= __('Sold out') ?></div>
         <?php endif ?>
       <?php endif ?>
-      <?php if ($ticket->show_stock): ?>
+      <?php if ($ticket->show_stock && !$soldOut): ?>
         <div class="remaining-count">Remaining: <?= $maxQty ?? '' ?></div>
       <?php endif ?>
     </div>
