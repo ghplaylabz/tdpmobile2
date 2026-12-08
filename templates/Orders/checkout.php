@@ -92,7 +92,7 @@ $this->Html->script(['bootstrap-datepicker.min', 'pages/orders-checkout.js'], ['
               <?= $this->Form->control('email', ['class' => 'form-control', 'required' => 'required', 'label' => __('Email*'), 'default' => !empty($agent['email']) ? $agent['email'] : '', 'autocomplete' => 'email']) ?>
             </div>
             <div class="col-md-6">
-              <?= $this->Form->control('mobile', ['class' => 'form-control', 'required' => 'required', 'label' => __('Mobile * (e.g. +6512345678)'), 'default' => !empty($agent['contact_no']) ? $agent['contact_no'] : '', 'pattern' => '[+]*[0-9]+', 'title' => '+ and numbers only', 'inputmode' => 'tel', 'autocomplete' => 'tel']) ?>
+              <?= $this->Form->control('mobile', ['class' => 'form-control', 'required' => 'required', 'label' => __('Mobile * (e.g. +6512345678)'), 'default' => !empty($agent['contact_no']) ? $agent['contact_no'] : '', 'pattern' => '\+[0-9]+', 'title' => '+ and numbers only', 'inputmode' => 'tel', 'autocomplete' => 'tel']) ?>
             </div>
           </div>
         </div>
