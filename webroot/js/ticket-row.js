@@ -63,10 +63,10 @@
         if (opts.returnTicketId !== undefined) attrs += ' data-return-ticket-id="' + esc(opts.returnTicketId) + '"';
         if (opts.readonly) attrs += ' readonly';
         if (opts.slot) {
-          attrs += ' data-slot-id="' + esc(opts.slot.slot_id) + '" data-slot-pool="' + esc(opts.slot.pool) + '"';
-          if (ticket.max_quantity !== undefined && ticket.max_quantity !== null) {
-            attrs += ' data-max-qty="' + esc(ticket.max_quantity) + '"';
-          }
+          // data-max-qty: this ticket's own cap inside the shared pool (its availability, already capped by
+          // ticket.max_quantity in the page script). Same as element/ticket_row.php.
+          attrs += ' data-slot-id="' + esc(opts.slot.slot_id) + '" data-slot-pool="' + esc(opts.slot.pool) + '"' +
+            ' data-max-qty="' + esc(soldOut ? 0 : maxQty) + '"';
         }
         html += '<div class="input-group sg-stepper">' +
           '<button class="btn btn-outline-secondary btn-subtract" type="button" aria-label="' + esc(t('less', 'Less')) + '"' + disabled + '><i class="fa fa-minus" aria-hidden="true"></i></button>' +
@@ -161,17 +161,25 @@
       if (!slotId) return;
       var $group = $('input[data-slot-id="' + slotId + '"]');
       if (!$group.length) return;
-      var pool = num($group.first().attr('data-slot-pool'), 0);
+      // One pool per slot: the largest reported (the server normalises it too; a 0 never wins).
+      var pool = 0;
       var sum = 0;
-      $group.each(function () { sum += num($(this).val(), 0); });
+      $group.each(function () {
+        pool = Math.max(pool, num($(this).attr('data-slot-pool'), 0));
+        sum += num($(this).val(), 0);
+      });
       $group.each(function () {
         var $input = $(this);
-        var allowed = pool - (sum - num($input.val(), 0));
+        var own = num($input.val(), 0);
+        var allowed = pool - (sum - own);
+        var remaining = pool - sum;
         var maxQty = parseInt($input.attr('data-max-qty'), 10);
-        if (!isNaN(maxQty)) allowed = Math.min(allowed, maxQty);
-        if (allowed < 0) allowed = 0;
-        $input.attr('max', allowed);
-        $input.closest('.ticket-qty').find('.remaining-count').text('Remaining: ' + (pool - sum));
+        if (!isNaN(maxQty)) {
+          allowed = Math.min(allowed, maxQty);
+          remaining = Math.min(remaining, maxQty - own);
+        }
+        $input.attr('max', Math.max(allowed, 0));
+        $input.closest('.ticket-qty').find('.remaining-count').text('Remaining: ' + Math.max(remaining, 0));
       });
     },
 
