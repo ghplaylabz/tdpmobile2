@@ -621,7 +621,7 @@ class AttractionsController extends AppController
         $attraction->tickets = $tickets;
         $this->set('attraction', $attraction);
         $this->set('tickets_max_quantity', $tickets_max_quantity);
-        $this->set('tickets_slots', $tickets_slots);
+        $this->set('tickets_slots', $this->_normalizeSharedSlots($tickets_slots));
         $this->set('cart_count',$this->ShoppingCart->getCount());
     }
 
@@ -1307,7 +1307,7 @@ class AttractionsController extends AppController
         }
 
       }
-      return ['tickets'=> array_values($tickets),'tickets_max_quantity'=>$tickets_max_quantity,'tickets_slots'=>$tickets_slots];
+      return ['tickets'=> array_values($tickets),'tickets_max_quantity'=>$tickets_max_quantity,'tickets_slots'=>$this->_normalizeSharedSlots($tickets_slots)];
     }
 
     /**
@@ -1318,18 +1318,41 @@ class AttractionsController extends AppController
      * from one pool (available_quantity), so the view must cap their combined
      * selection. Returns null for non-shared entries.
      *
+     * An entry with available_quantity 0 is not part of the pool: that ticket is simply sold out
+     * (its 0 stays in tickets_max_quantity) and must not drag its siblings' pool down to 0.
+     *
      * @param array $available_ticket A single availability entry from the API.
      * @return array|null ['slot_id'=>..,'type'=>..,'pool'=>int] or null.
      */
     private function _extractSharedSlot($available_ticket) {
-      if (!empty($available_ticket['slot_id']) && (($available_ticket['type'] ?? '') === 'shared')) {
+      $quantity = intval($available_ticket['available_quantity'] ?? 0);
+      if (!empty($available_ticket['slot_id']) && (($available_ticket['type'] ?? '') === 'shared') && $quantity > 0) {
         return [
           'slot_id' => $available_ticket['slot_id'],
           'type'    => $available_ticket['type'],
-          'pool'    => intval($available_ticket['available_quantity']),
+          'pool'    => $quantity,
         ];
       }
       return null;
+    }
+
+    /**
+     * One pool per shared slot: every ticket of a slot_id gets the largest pool reported for it
+     * (entries are per ticket, so the same slot can come back with different numbers).
+     *
+     * @param array<string, array> $tickets_slots Ticket id => slot from _extractSharedSlot().
+     * @return array<string, array>
+     */
+    private function _normalizeSharedSlots(array $tickets_slots) {
+      $pools = [];
+      foreach ($tickets_slots as $slot) {
+        $id = (string)$slot['slot_id'];
+        $pools[$id] = max($pools[$id] ?? 0, (int)$slot['pool']);
+      }
+      foreach ($tickets_slots as $ticket_id => $slot) {
+        $tickets_slots[$ticket_id]['pool'] = $pools[(string)$slot['slot_id']];
+      }
+      return $tickets_slots;
     }
 
     private function _buildHeaders($data,$email,$user_id) {
