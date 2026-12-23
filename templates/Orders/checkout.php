@@ -9,6 +9,7 @@
  * @var \App\Model\Entity\Ticket[]|null $tickets
  * @var array $ticket_list
  * @var array|null $tickets_with_question_group
+ * @var array|null $attractions_with_question_group Attraction-level questions (answered once per attraction), keyed by attraction id
  */
 use Cake\Core\Configure;
 
@@ -25,7 +26,11 @@ if (!empty($agent)) {
 // Which sections exist (decides the step numbers; empty sections are not rendered).
 $hasRequiredInfo = false;
 $hasQuestionGroup = false;
+$attractions_with_question_group = $attractions_with_question_group ?? [];
 foreach ((array)$tickets as $ticket) {
+    if (!empty($attractions_with_question_group[(string)$ticket->attraction_id])) {
+        $hasQuestionGroup = true;
+    }
     if ($ticket->require_travellers_info || $ticket->attraction->type == 'transfer' || $ticket->multiple_redemption) {
         $hasRequiredInfo = true;
     }
@@ -220,7 +225,32 @@ $this->Html->script(['bootstrap-datepicker.min', 'pages/orders-checkout.js'], ['
       <div class="card sg-card mb-4 ticket-details-card">
         <div class="card-header"><span class="sg-step-no"><?= $section++ ?></span><?= __('Ticket Details') ?></div>
         <div class="card-body">
+          <?php $rendered_attraction_qg = []; ?>
           <?php foreach ($tickets as $ticket): ?>
+            <?php
+            // Attraction-level questions: one form per attraction, before its first ticket.
+            $attraction_key = (string)$ticket->attraction_id;
+            if (!empty($attractions_with_question_group[$attraction_key]) && !in_array($attraction_key, $rendered_attraction_qg, true)):
+                $rendered_attraction_qg[] = $attraction_key;
+            ?>
+              <div class="ticket-details-container attraction-question-group">
+                <div class="traveller-group">
+                <?php
+                $this->QuestionGroup->render(
+                    $attractions_with_question_group[$attraction_key]['question_group'],
+                    $this->Form,
+                    'attraction-' . $attraction_key . '.all.0',
+                    h($ticket->attraction->title),
+                    __('Attraction questions (once per booking)'),
+                    null,
+                    1,
+                    $this->Form->getTemplates(),
+                    true
+                );
+                ?>
+                </div>
+              </div>
+            <?php endif ?>
             <div class="ticket-details-container">
             <?php foreach ((array)($ticket_list[$ticket->id] ?? []) as $date => $qty): ?>
               <?php if (!empty($tickets_with_question_group[$ticket->id])): ?>
