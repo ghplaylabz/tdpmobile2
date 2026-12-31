@@ -34,6 +34,12 @@ msgstr "请重新上传图片后再尝试"
 msgid "The agent topup could not be saved. Please, try again."
 msgstr "代理充值未成功，请重试"
 
+msgid "Too many failed sign-ins from your network. Please try again later."
+msgstr "您的网络登录失败次数过多，请稍后再试。"
+
+msgid "Sign-in is not available from your network. Please contact your administrator."
+msgstr "您的网络无法登录，请联系管理员。"
+
 #: Controller/AgentUsersController.php:69
 #: Controller/AgentUsersController.php:142
 msgid "Wrong login information."

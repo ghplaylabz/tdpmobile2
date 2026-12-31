@@ -230,21 +230,6 @@ function getBadgeInfo($voucher)
             </div>
           </div>
           <div class="card-body">
-            <?php
-            // Supplier vouchers that cover the whole supplier order (scope 'order') are not listed per ticket.
-            $order_vouchers = array_filter($order['vouchers'] ?? [], fn ($v) => ($v['scope'] ?? '') === 'order');
-            ?>
-            <?php if (!empty($order_vouchers)) : ?>
-              <div class="alert alert-info">
-                <div class="fw-bold mb-1"><?= __('Order vouchers') ?></div>
-                <?php foreach ($order_vouchers as $voucher) : ?>
-                  <div>
-                    <a href="<?= h($voucher['voucher'] ?? $voucher['download_link'] ?? '#') ?>" target="_blank"><?= h($voucher['code']) ?></a>
-                    <small class="text-muted"><?= __('covers {0} ticket(s)', (int)($voucher['quantity'] ?? 0)) ?></small>
-                  </div>
-                <?php endforeach; ?>
-              </div>
-            <?php endif; ?>
             <div class="table-responsive">
               <table class="table table-borderless">
                 <tr class="border-bottom">

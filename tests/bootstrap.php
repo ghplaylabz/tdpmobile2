@@ -111,6 +111,10 @@ Configure::write('Login.deactivation_notify_emails', []);
 Configure::write('Login.otp_mail_max', 5);
 Configure::write('Login.otp_mail_minutes', 15);
 Configure::write('Security.cfConnectingIp', 'cloudflare');
+// Blocks in blocked_ips are enforced; tests that need automatic blocking turn it on.
+Configure::write('LoginGuard.log.enabled', true);
+Configure::write('LoginGuard.log.page_views', true);
+Configure::write('LoginGuard.block', ['enforce' => true, 'auto' => false]);
 
 TransportFactory::drop('default');
 TransportFactory::setConfig('default', ['className' => 'Debug']);

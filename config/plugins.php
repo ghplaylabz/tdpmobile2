@@ -35,4 +35,5 @@ return [
     'Authentication' => [],
     'CakePdf' => [],
     'DatabaseLog' => ['routes' => false],
+    'LoginGuard' => [],
 ];

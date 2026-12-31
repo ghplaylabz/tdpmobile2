@@ -7,4 +7,5 @@
 
     <file>src/</file>
     <file>tests/</file>
+    <file>plugins/LoginGuard/</file>
 </ruleset>

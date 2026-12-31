@@ -512,6 +512,26 @@ CREATE TABLE `barcodes` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8 */;
+CREATE TABLE `blocked_ips` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `ip` varchar(64) NOT NULL,
+  `type` varchar(10) NOT NULL,
+  `source` varchar(10) NOT NULL,
+  `app` varchar(30) DEFAULT NULL,
+  `reason` varchar(255) DEFAULT NULL,
+  `expires_at` datetime DEFAULT NULL,
+  `released_at` datetime DEFAULT NULL,
+  `released_by` binary(16) DEFAULT NULL,
+  `release_note` varchar(255) DEFAULT NULL,
+  `created` datetime NOT NULL,
+  `modified` datetime DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `ip_created_idx` (`ip`, `created`),
+  KEY `active_idx` (`released_at`, `expires_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `cancelled_vouchers` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `record_id` binary(16) NOT NULL,
