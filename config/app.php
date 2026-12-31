@@ -4,6 +4,7 @@ use Cake\Cache\Engine\FileEngine;
 use Cake\Database\Connection;
 use Cake\Database\Driver\Mysql;
 use App\Log\Engine\DbLog;
+use App\Util\ClientIp;
 use Cake\Log\Engine\FileLog;
 use Cake\Mailer\Transport\MailTransport;
 use function Cake\Core\env;
@@ -409,6 +410,22 @@ return [
 
     'DatabaseLog' => [
         'datasource' => 'log_ds',
+    ],
+
+    /*
+     * Login log and IP blocking (plugins/LoginGuard, see its README). Every key and default is in
+     * LoginGuardPlugin::DEFAULTS. Turn `block.auto` on only after checking in tdpadmin > Login Logs
+     * that the logged IPs are real visitors, not a proxy.
+     */
+    'LoginGuard' => [
+        'app' => 'tdpmobile2',
+        'user_table' => 'agent_users',
+        'ip_resolver' => [ClientIp::class, 'fromRequest'],
+        'block' => [
+            'enforce' => true,
+            'auto' => filter_var(env('LOGIN_GUARD_AUTO_BLOCK', false), FILTER_VALIDATE_BOOLEAN),
+            'allowlist' => ClientIp::CLOUDFLARE_RANGES,
+        ],
     ],
 
     /*

@@ -74,7 +74,7 @@ function getBadgeInfo($voucher)
               <td><?= Inflector::humanize($order['payment_method']) ?></td>
             </tr>
             <tr>
-              <td><?= __('Payment Status') ?></td>
+              <td><?= __('Order Status') ?></td>
               <td><?= Inflector::humanize($order['status']) ?></td>
             </tr>
             <tr>
