@@ -28,6 +28,9 @@ use Cake\Core\Configure;
 use Cake\Routing\Router;
 use Cake\Controller\Controller;
 use Cake\Controller\Exception\SecurityException;
+use LoginGuard\Controller\Component\LoginGuardComponent;
+use LoginGuard\Model\Table\BlockedIpsTable;
+use LoginGuard\Service\IpBlocker;
 
 /**
  * Application Controller
@@ -212,7 +215,45 @@ class AppController extends Controller
         return ['controller' => 'AgentUsers', 'action' => 'login'];
     }
 
+    /**
+     * The block in force for the client's IP (`blocked_ips`, LoginGuard plugin): automatic after too many
+     * failed sign-ins, or added in tdpadmin, where blocks are also released.
+     *
+     * @return string|null BlockedIpsTable::TYPE_TEMPORARY / TYPE_PERMANENT, null when not blocked
+     */
+    protected function ipBlockType(): ?string
+    {
+        return (new IpBlocker())->blockType(LoginGuardComponent::clientIp($this->request));
+    }
+
+    /**
+     * Ends any signed-in or half-signed-in session for a blocked IP and sends it to the login page.
+     *
+     * @param string $type Block type, from ipBlockType()
+     * @return \Cake\Http\Response
+     */
+    protected function blockedIpResponse(string $type): \Cake\Http\Response
+    {
+        if ($this->getAuthUser('id')) {
+            $this->Authentication->logout();
+        }
+        $this->request->getSession()->destroy();
+        $this->Flash->error($type === BlockedIpsTable::TYPE_TEMPORARY
+            ? __('Too many failed sign-ins from your network. Please try again later.')
+            : __('Sign-in is not available from your network. Please contact your administrator.'));
+
+        return $this->redirect(['controller' => 'AgentUsers', 'action' => 'login']);
+    }
+
     public function beforeFilter(\Cake\Event\EventInterface $event) {
+      // A signed-in session seen from a permanently blocked IP is logged out (logout itself is left alone).
+      // A temporary block only refuses new sign-ins: colleagues sharing the IP keep working.
+      $is_logout = $this->request->getParam('controller') === 'AgentUsers' && $this->request->getParam('action') === 'logout';
+      if ($this->getAuthUser('id') && !$is_logout && $this->ipBlockType() === BlockedIpsTable::TYPE_PERMANENT) {
+        $event->setResult($this->blockedIpResponse(BlockedIpsTable::TYPE_PERMANENT));
+        $event->stopPropagation();
+        return;
+      }
       //$this->Security->requireSecure();
       if ($this->request->getQuery('l')) {
         $l = $this->request->getQuery('l');

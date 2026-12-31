@@ -149,7 +149,8 @@ class LogsTable extends Table
             $log->user_id = $_SESSION['Auth']['User']['id'];
         }
 	    $log->created = date('Y-m-d H:i:s');
-        $headers = getallheaders();
+        // getallheaders() doesn't exist under the CLI SAPI (tests, commands).
+        $headers = function_exists('getallheaders') ? getallheaders() : [];
         $clientIp = !empty($_SERVER['REMOTE_ADDR']) ? $_SERVER['REMOTE_ADDR'] : '';
         try {
             if (is_array($headers) && array_key_exists('CF-Connecting-IP', $headers)) {

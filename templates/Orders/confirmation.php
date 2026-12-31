@@ -11,6 +11,7 @@
  * @var array $markups
  * @var array $payment_providers
  * @var array|null $tickets_with_question_group
+ * @var array|null $attractions_with_question_group Attraction-level questions, keyed by attraction id
  */
 use Cake\Core\Configure;
 use Cake\Utility\Inflector;
@@ -187,6 +188,45 @@ $this->Html->script('pages/orders-confirmation.js', ['block' => 'script']);
                 </table>
               </div>
             <?php endforeach ?>
+          </div>
+        <?php endforeach ?>
+        </div>
+      </div>
+      <?php endif ?>
+
+      <?php if (!empty($attractions_with_question_group)): ?>
+      <?php $shown_attraction_qg = []; ?>
+      <div class="card sg-card mb-4">
+        <div class="card-header"><i class="fa fa-list-alt text-navy" aria-hidden="true"></i><?= __('Attraction Information') ?></div>
+        <div class="card-body ticket-details-container">
+        <?php foreach ($order->order_items as $order_item):
+            // answered once per attraction, copied onto each of its order items: show it once
+            $attraction_key = (string)$order_item->ticket->attraction_id;
+            $order_item_data = json_decode((string)$order_item->order_data, true);
+            $attraction_answers = is_array($order_item_data) ? ($order_item_data['attraction_question_group'] ?? null) : null;
+            if (empty($attraction_answers) || !is_array($attraction_answers) || in_array($attraction_key, $shown_attraction_qg, true)) {
+                continue;
+            }
+            $shown_attraction_qg[] = $attraction_key;
+            $attraction_qg_title = $attractions_with_question_group[$attraction_key]['question_group']['title'] ?? '';
+        ?>
+          <div class="traveller-group">
+            <div class="form_title">
+              <div class="fw-bold"><?= h($order_item->ticket->attraction->title, false) ?></div>
+              <?php if ($attraction_qg_title): ?><p class="small text-muted mb-2"><?= h($attraction_qg_title) ?></p><?php endif ?>
+            </div>
+            <div class="table-responsive mb-1">
+              <table class="table table-sm mb-2">
+                <tbody>
+                  <?php foreach ($attraction_answers as $title => $value): ?>
+                    <tr>
+                      <th class="question-group-th"><?= h(Inflector::humanize((string)$title)) ?></th>
+                      <td><?= h(is_array($value) ? implode(', ', $value) : (string)$value) ?></td>
+                    </tr>
+                  <?php endforeach ?>
+                </tbody>
+              </table>
+            </div>
           </div>
         <?php endforeach ?>
         </div>

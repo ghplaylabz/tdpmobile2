@@ -105,6 +105,24 @@ return [
         // 'otp_mail_max' => 5,
         // 'otp_mail_minutes' => 15,
     ],
+    // Login log and IP blocking (plugins/LoginGuard; defaults in LoginGuardPlugin::DEFAULTS).
+    'LoginGuard' => [
+        'block' => [
+            // Block IPs automatically. Before turning this on, check that tdpadmin > Login Logs shows real
+            // visitor IPs (not a proxy), and add your office and server IPs to the allowlist.
+            'auto' => false,
+            // Added to the Cloudflare ranges from app.php. IPs or CIDR ranges.
+            'allowlist' => [],
+            // An IP is blocked after failures on this many usernames, or this many failures, within the window.
+            // 'window_minutes' => 15,
+            // 'max_usernames' => 5,
+            // 'max_failures' => 20,
+            // 'temporary_minutes' => 60,
+            // The block after this many temporary ones within the window is permanent (until released in tdpadmin).
+            // 'permanent_after' => 3,
+            // 'permanent_window_hours' => 24,
+        ],
+    ],
     'PdfGenerator' => [
         'url' => '',
         'api_key' => '',

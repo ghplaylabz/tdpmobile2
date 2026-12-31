@@ -10,11 +10,13 @@ use App\Lib\Translator;
 use Cake\Core\Configure;
 use App\Controller\AppController;
 use Authentication\PasswordHasher\DefaultPasswordHasher;
+use LoginGuard\Controller\Component\LoginGuardComponent;
 
 /**
  * AgentUsers Controller
  *
  * @property \App\Model\Table\AgentUsersTable $AgentUsers
+ * @property \LoginGuard\Controller\Component\LoginGuardComponent $LoginGuard
  *
  * @method \App\Model\Entity\AgentUser[]|\Cake\Datasource\ResultSetInterface paginate($object = null, array $settings = [])
  */
@@ -26,6 +28,36 @@ class AgentUsersController extends AppController
       $this->Authentication->addUnauthenticatedActions(['otp','otpAnotherWay','resendOtp','twoFactorSetup','forgotPassword','resetPassword','setPassword']);
       $this->Logins = $this->fetchTable('Logins');
       $this->Logs = $this->fetchTable('Logs');
+      $this->loadComponent('LoginGuard.LoginGuard');
+    }
+
+    /**
+     * Sign-in steps a blocked IP may not use. (Signed-in sessions are handled in
+     * AppController::beforeFilter; the login POST itself in login(), after the rate limit.)
+     */
+    private const BLOCKED_IP_ACTIONS = ['otp', 'otpAnotherWay', 'resendOtp', 'twoFactorSetup', 'forgotPassword', 'resetPassword', 'setPassword'];
+
+    public function beforeFilter(\Cake\Event\EventInterface $event) {
+      parent::beforeFilter($event);
+      if ($event->isStopped()) {
+        return;
+      }
+      $action = $this->request->getParam('action');
+      if (!in_array($action, self::BLOCKED_IP_ACTIONS, true)) {
+        return;
+      }
+      // Setting up a new phone while signed in isn't a sign-in step.
+      if ($action === 'twoFactorSetup' && $this->getAuthUser('id')) {
+        return;
+      }
+      $block_type = $this->ipBlockType();
+      if ($block_type !== null) {
+        if (in_array($action, ['otp', 'twoFactorSetup'], true) && $this->request->is('post')) {
+          $this->LoginGuard->code($action === 'twoFactorSetup' ? LoginGuardComponent::CODE_SETUP : LoginGuardComponent::CODE_UNKNOWN, LoginGuardComponent::BLOCKED, $this->request->getSession()->read('login'), 'blocked_ip');
+        }
+        $event->setResult($this->blockedIpResponse($block_type));
+        $event->stopPropagation();
+      }
     }
 
     public function login() {
@@ -56,12 +88,23 @@ class AgentUsersController extends AppController
         }
       }*/
 
+      if ($this->request->is('get')) {
+        $this->LoginGuard->pageView();
+      }
+
       if ($this->request->is('post')) {
         if (!$this->Logins->isAllowed($this->request)) {
+          $this->LoginGuard->password(LoginGuardComponent::BLOCKED, $this->request->getData('email'), 'rate_limited');
           $this->Flash->error(__('You have exceeded max login times of {0}. Please try again after {1} minutes.',
           Configure::read('Login.max_count_per_max_minutes'),
           Configure::read('Login.max_minutes')));
           return $this->redirect(['action' => 'login', '?' => !empty($this->request->getQuery('redirect')) ? ['redirect' => $this->request->getQuery('redirect')] : null]);
+        }
+        // Checked after the rate limit, so it also caps how many blocked attempts are logged.
+        $block_type = $this->ipBlockType();
+        if ($block_type !== null) {
+          $this->_logLoginFailed(null, $this->request->getData('email'), 'blocked_ip');
+          return $this->blockedIpResponse($block_type);
         }
         if ($this->request->getData('email')) {
           $this->request->getSession()->write('login',$this->request->getData('email'));
@@ -72,21 +115,25 @@ class AgentUsersController extends AppController
           ->contain(['Agents'])
 					->first();
         if (!$agent) {
+          $this->_logLoginFailed(null, $this->request->getData('email'), 'unknown_or_inactive_user');
           $this->Flash->error(__('Wrong login information.'));
           return;
         }
         if (!$agent->agent->enable_agent_login) {
+          $this->_logLoginFailed((string)$agent->id, $agent->email, 'agent_login_disabled');
           $this->Flash->error(__('Wrong login information.'));
           return;
         }
-        
+
         if ($agent && $agent->password === null) {
           // Never hand out the verification code (or reveal the account) to whoever typed
           // the email; such accounts get a password via the master's "Reset Password".
+          $this->_logLoginFailed((string)$agent->id, $agent->email, 'no_password');
           $this->Flash->error(__('Wrong login information.'));
           return;
         }
         if ($agent==null || $agent->agent->status == 'inactive') {
+          $this->_logLoginFailed((string)$agent->id, $agent->email, 'agent_inactive');
           $this->Flash->error(__('Wrong login information.'));
           return;
         }
@@ -104,8 +151,11 @@ class AgentUsersController extends AppController
           // limits (that let whoever had the password guess codes forever). They are cleared once
           // the login is complete (here for logins without a code, else in _completeLogin()).
           if (TwoFactor::required($agent) && $this->Logins->isCodeLocked((string)$agent->email)) {
+            $this->LoginGuard->password(LoginGuardComponent::BLOCKED, $agent->email, 'code_locked');
             return $this->_codeLockedOut();
           }
+
+          $this->LoginGuard->password(LoginGuardComponent::SUCCESS, $agent->email);
 
           // 2FA when the agent has OTP on and the user's own switch is on.
           if (!TwoFactor::required($agent)) {
@@ -139,6 +189,7 @@ class AgentUsersController extends AppController
             }
             $this->Logs->logCustom('login', 'agent_users', 'agent_users', $auth_agent['id'], [], ['login' => 'success']);
             $this->setAuthUser($auth_agent);
+            $this->LoginGuard->login($agent->email);
             if ($agent && $agent->agent) {
               $agent->agent->last_activity = date('Y-m-d H:i:s');
               $this->AgentUsers->Agents->save($agent->agent);
@@ -195,6 +246,7 @@ class AgentUsersController extends AppController
             $agent->role = 'master';
           }
           $this->setAuthUser($agent);
+          $this->LoginGuard->login($agent->email);
           $this->Logs->logCustom('login', 'agent_users', 'agent_users', $agent->id, [], ['login' => 'success']);
           $redirect = $this->safeRedirectTarget($this->request->getQuery('redirect'));
           if ($redirect) {
@@ -203,6 +255,7 @@ class AgentUsersController extends AppController
           $default_cities = Configure::read('Default.cities');
           return $this->redirect(['controller'=>'Attractions', '?' => ['city_id' => $default_cities]]);
         } else {
+          $this->_logLoginFailed((string)$agent->id, $agent->email, 'wrong_password');
           $this->Flash->error(__('Wrong login information.'));
         }
       }
@@ -247,6 +300,7 @@ class AgentUsersController extends AppController
       $has_app = $agent && TwoFactor::usesAuthenticator($agent) && TwoFactor::isSetUp($agent);
       $fallback = $has_app && (bool)$session->read('TwoFactor.email_fallback');
       $use_app = $has_app && !$fallback;
+      $code_type = $use_app ? LoginGuardComponent::CODE_APP : LoginGuardComponent::CODE_EMAIL;
       // No login waiting for its second factor: nothing to verify here.
       if (!$agent && !$this->request->is('post')) {
         return $this->redirect(['action'=>'login']);
@@ -254,12 +308,14 @@ class AgentUsersController extends AppController
       if ($this->request->is('post')) {
         $data = $this->request->getData();
         if ($this->_otpAttemptsExceeded()) {
+          $this->LoginGuard->code($agent ? $code_type : LoginGuardComponent::CODE_UNKNOWN, LoginGuardComponent::BLOCKED, $agent->email ?? null, 'rate_limited');
           $session->destroy();
           $this->Flash->error(__('You have exceeded maximum attempts. Please log in again.'));
           return $this->redirect(['action'=>'login']);
         }
 
         if(!$agent) {
+          $this->LoginGuard->code(LoginGuardComponent::CODE_UNKNOWN, LoginGuardComponent::FAILED, $session->read('login'), 'session_expired');
           $session->destroy();
           $this->Flash->error(__('Session has expired. Please log in again.'));
           return $this->redirect(['action'=>'login']);
@@ -272,13 +328,15 @@ class AgentUsersController extends AppController
           // Account-wide limit (any session or IP), reserved right before the code is checked.
           $attempt = $this->_reserveCodeAttempt($agent);
           if ($attempt === null) {
+            $this->LoginGuard->code($code_type, LoginGuardComponent::BLOCKED, $agent->email, 'code_locked');
             return $this->_codeLockedOut();
           }
           if (TwoFactor::verify($agent, $submitted_otp)) {
             $this->Logins->releaseCodeAttempt($attempt);
+            $this->LoginGuard->code($code_type, LoginGuardComponent::SUCCESS, $agent->email);
             return $this->_completeLogin($agent, $redirect);
           }
-          if ($this->_codeFailed($agent, $attempt)) {
+          if ($this->_codeFailed($agent, $attempt, $code_type)) {
             return $this->_codeLockedOut();
           }
           $this->Flash->error($this->_wrongCodeMessage(__('Incorrect code. Please try again.'), $attempt));
@@ -289,6 +347,7 @@ class AgentUsersController extends AppController
         $current = $date->format('Y-m-d H:i:s');
 
         if(!$agent->otp_created) {
+          $this->LoginGuard->code($code_type, LoginGuardComponent::FAILED, $agent->email, 'code_expired');
           $session->destroy();
           $this->Flash->error(__('Session has expired. Please log in again.'));
           return $this->redirect(['action'=>'login']);
@@ -298,6 +357,7 @@ class AgentUsersController extends AppController
         $otp_created_add5 = date('Y-m-d H:i:s', strtotime('+5 minutes', $otp_created_time));
 
         if(strtotime($otp_created_add5)<strtotime($current)) {
+          $this->LoginGuard->code($code_type, LoginGuardComponent::FAILED, $agent->email, 'code_expired');
           $session->destroy();
           $this->Flash->error(__('Session has expired. Please log in again.'));
           return $this->redirect(['action'=>'login']);
@@ -305,10 +365,12 @@ class AgentUsersController extends AppController
 
         $attempt = $this->_reserveCodeAttempt($agent);
         if ($attempt === null) {
+          $this->LoginGuard->code($code_type, LoginGuardComponent::BLOCKED, $agent->email, 'code_locked');
           return $this->_codeLockedOut();
         }
         if ($agent->otp !== null && $submitted_otp !== '' && hash_equals((string)$agent->otp, $submitted_otp)) {
           $this->Logins->releaseCodeAttempt($attempt);
+          $this->LoginGuard->code($code_type, LoginGuardComponent::SUCCESS, $agent->email);
           // One-time: the code can't be replayed after a successful login.
           $this->AgentUsers->updateAll(['otp' => null, 'otp_created' => null], ['id' => $agent->id]);
           $session->delete('otp_resends');
@@ -320,7 +382,7 @@ class AgentUsersController extends AppController
           }
           return $this->_completeLogin($agent, $redirect);
         } else {
-          if ($this->_codeFailed($agent, $attempt)) {
+          if ($this->_codeFailed($agent, $attempt, $code_type)) {
             return $this->_codeLockedOut();
           }
           $this->Flash->error($this->_wrongCodeMessage(__('Incorrect OTP. Please try again.'), $attempt));
@@ -448,6 +510,7 @@ class AgentUsersController extends AppController
 
       if ($this->request->is('post')) {
         if (!$logged_in && $this->_otpAttemptsExceeded()) {
+          $this->LoginGuard->code(LoginGuardComponent::CODE_SETUP, LoginGuardComponent::BLOCKED, $agent->email, 'rate_limited');
           $session->destroy();
           $this->Flash->error(__('You have exceeded maximum attempts. Please log in again.'));
           return $this->redirect(['action'=>'login']);
@@ -457,6 +520,7 @@ class AgentUsersController extends AppController
         if (!$logged_in) {
           $attempt = $this->_reserveCodeAttempt($agent);
           if ($attempt === null) {
+            $this->LoginGuard->code(LoginGuardComponent::CODE_SETUP, LoginGuardComponent::BLOCKED, $agent->email, 'code_locked');
             return $this->_codeLockedOut();
           }
         }
@@ -464,6 +528,7 @@ class AgentUsersController extends AppController
         if ($step > 0) {
           if ($attempt !== null) {
             $this->Logins->releaseCodeAttempt($attempt);
+            $this->LoginGuard->code(LoginGuardComponent::CODE_SETUP, LoginGuardComponent::SUCCESS, $agent->email);
           }
           TwoFactor::enable($agent, $secret, $step);
           $this->Logs->logCustom('two_factor_setup', 'agent_users', 'agent_users', $agent->id, [], ['two_factor' => 'authenticator set up']);
@@ -477,7 +542,7 @@ class AgentUsersController extends AppController
           return $this->redirect(['action'=>'twoFactor']);
         }
         if ($attempt !== null) {
-          if ($this->_codeFailed($agent, $attempt)) {
+          if ($this->_codeFailed($agent, $attempt, LoginGuardComponent::CODE_SETUP)) {
             return $this->_codeLockedOut();
           }
         }
@@ -601,6 +666,7 @@ class AgentUsersController extends AppController
                     if ($this->AgentUsers->save($agent)) {
                       $this->Flash->success(__('Your password has been successfully set.'));
                       $this->setAuthUser($agent->toArray());
+                      $this->LoginGuard->login($agent->email, 'set_password');
                       return $this->redirect(['controller'=>'Attractions','action'=>'index']);
                     }
                     else {
@@ -930,6 +996,7 @@ class AgentUsersController extends AppController
         $agent->role = 'master';
       }
       $this->setAuthUser($agent->toArray());
+      $this->LoginGuard->login($agent->email);
       $this->Logs->logCustom('login', 'agent_users', 'agent_users', $agent->id, [], ['login' => 'success']);
       if ($redirect) {
         return $this->redirect($redirect);
@@ -976,10 +1043,16 @@ class AgentUsersController extends AppController
      *
      * @param \App\Model\Entity\AgentUser $agent Agent user (with Agents)
      * @param array{id: int, count: int} $attempt From _reserveCodeAttempt()
+     * @param string $type LoginGuardComponent::CODE_*
      * @return bool True when the user was just deactivated (end the login with _codeLockedOut())
      */
-    private function _codeFailed($agent, array $attempt): bool {
+    private function _codeFailed($agent, array $attempt, string $type): bool {
       $this->_countOtpAttempt();
+      $this->LoginGuard->code($type, LoginGuardComponent::FAILED, $agent->email, 'wrong_code');
+      // Type must fit logs.type (varchar 15).
+      $this->Logs->logCustom('code_failed', 'agent_users', 'agent_users', $agent->id, [], [
+        'failures' => $attempt['count'], 'code' => $type, 'ip' => ClientIp::fromRequest($this->request),
+      ]);
       if (!$this->Logins->isLockingAttempt($attempt)) {
         return false;
       }
@@ -1126,6 +1199,24 @@ class AgentUsersController extends AppController
       }
 
       return $agent;
+    }
+
+    /**
+     * Logs a refused password login (`login_logs`, and `logs` type login_failed): wrong password, unknown
+     * or unusable account, or blocked IP. logs.record_id is NOT NULL, so an unknown email gets the nil UUID.
+     *
+     * @param string|null $agentUserId Agent user id, null when no account matched
+     * @param mixed $email Email as typed
+     * @param string $reason Short reason code
+     * @return void
+     */
+    private function _logLoginFailed(?string $agentUserId, $email, string $reason): void {
+      $this->LoginGuard->password($reason === 'blocked_ip' ? LoginGuardComponent::BLOCKED : LoginGuardComponent::FAILED, $email, $reason);
+      $this->Logs->logCustom('login_failed', 'agent_users', 'agent_users', $agentUserId ?? '00000000-0000-0000-0000-000000000000', [], [
+        'email' => mb_substr(is_scalar($email) ? (string)$email : '', 0, 100),
+        'reason' => $reason,
+        'ip' => ClientIp::fromRequest($this->request),
+      ]);
     }
 
     private function _restartLogin() {

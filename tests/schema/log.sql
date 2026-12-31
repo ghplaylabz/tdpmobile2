@@ -58,6 +58,22 @@ CREATE TABLE `logger_phinxlog` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8 */;
+CREATE TABLE `login_logs` (
+  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+  `app` varchar(30) NOT NULL,
+  `action` varchar(20) NOT NULL,
+  `result` varchar(20) NOT NULL,
+  `reason` varchar(50) DEFAULT NULL,
+  `user_table` varchar(50) NOT NULL,
+  `username` varchar(190) DEFAULT NULL,
+  `ip` varchar(45) NOT NULL,
+  `user_agent` varchar(255) DEFAULT NULL,
+  `created` datetime NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `created_idx` (`created`),
+  KEY `username_created_idx` (`username`, `created`),
+  KEY `ip_created_idx` (`ip`, `created`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE `redeem_api_in_logs` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `merchant_id` varchar(36) NOT NULL,

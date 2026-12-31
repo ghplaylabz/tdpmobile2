@@ -28,6 +28,15 @@ use App\Lib\PricingType;
  */
 class OrdersController extends AppController
 {
+  /**
+   * Attraction-level question groups of the cart's attractions, keyed by attraction id:
+   * ['question_group' => (API attraction details), 'sku_id' => ..., 'title' => ...].
+   * Filled by _getTicketsWithQuestionGroup(); answered once per attraction per order.
+   *
+   * @var array<string, array>
+   */
+  private array $attractionsWithQuestionGroup = [];
+
   public function initialize(): void {
     parent::initialize();
     $this->Authentication->addUnauthenticatedActions(['sps','notificationReceiver','frontendNotificationReceiver']);
@@ -435,7 +444,8 @@ class OrdersController extends AppController
       // $agent = $this->Agents->find()->where(['id'=>$this->getAuthUser('agent_id')])->first();
       $agent = $this->getAuthUser();
 
-      $this->set(compact('order','agent','tickets_with_question_group'));
+      $attractions_with_question_group = $this->attractionsWithQuestionGroup;
+      $this->set(compact('order','agent','tickets_with_question_group','attractions_with_question_group'));
     }
 
     /**
@@ -446,10 +456,14 @@ class OrdersController extends AppController
         $tickets_with_question_group = [];
         $attraction_skus = [];
         $ticket_sku_ids = [];
+        $attractions_by_sku = [];
         foreach ($tickets as $ticket) {
             $attraction_skus[] = $ticket->attraction->sku_id;
             $ticket_sku_ids[] = $ticket->sku_id;
+            $attractions_by_sku[$ticket->attraction->sku_id] = $ticket->attraction;
         }
+        $attraction_skus = array_unique($attraction_skus);
+        $this->attractionsWithQuestionGroup = [];
         $http = new Client();
         $api_url = Configure::read('Api.url');
         foreach ($attraction_skus as $sku_id) {
@@ -459,6 +473,14 @@ class OrdersController extends AppController
                 $response = $http->get($api_url . '/attraction/details', $data, ['headers' => $headers, 'timeout' => Configure::read('Api.timeout')]);
                 if ($response->isOk()) {
                     $res_data = $response->getJson();
+                    if (!empty($res_data['response']['data']['question_group']['fields']) && isset($attractions_by_sku[$sku_id])) {
+                        $attraction = $attractions_by_sku[$sku_id];
+                        $this->attractionsWithQuestionGroup[(string)$attraction->id] = [
+                            'question_group' => $res_data['response']['data']['question_group'],
+                            'sku_id' => $attraction->sku_id,
+                            'title' => $attraction->title,
+                        ];
+                    }
                     if (!empty($res_data['response']['data']['tickets'])) {
                         $attraction_tickets = $res_data['response']['data']['tickets'];
                         foreach ($attraction_tickets as $attraction_ticket) {
@@ -690,7 +712,8 @@ class OrdersController extends AppController
         $tickets = $this->Tickets->find()->where(['Tickets.id in'=>array_keys($ticket_list)])->contain(['Attractions'=>['Merchants']])->toArray();
         if (!empty($tickets)) {
           $tickets_with_question_group = $this->_getTicketsWithQuestionGroup($tickets);
-          $this->set(compact('tickets_with_question_group'));
+          $attractions_with_question_group = $this->attractionsWithQuestionGroup;
+          $this->set(compact('tickets_with_question_group', 'attractions_with_question_group'));
         }
       }
 
@@ -2367,7 +2390,11 @@ class OrdersController extends AppController
 
       }
       $data['total_amount'] = $subtotal;
-      return $data;
+      $attraction_order_data = $this->_buildAttractionOrderData();
+      if ($attraction_order_data === false) {
+        return false;
+      }
+      return $data + $attraction_order_data;
     }
 
     private function _buildTwoWayData($ticket_list, $tickets_with_question_group, $tickets, $ticket_prices) {
@@ -2455,8 +2482,38 @@ class OrdersController extends AppController
       // $ticket_total[$depart_ticket_info['ticket']->id] = $depart_ticket_info['qty'];
       // $ticket_total[$return_ticket_info['ticket']->id] = $return_ticket_info['qty'];
       
+      $attraction_order_data = $this->_buildAttractionOrderData();
+      if ($attraction_order_data === false) {
+        return false;
+      }
 
-      return $data;
+      return $data + $attraction_order_data;
+    }
+
+    /**
+     * The create-order field for attraction-level question groups: one answer set per attraction,
+     * from the checkout fields question_group[<field>][attraction-<attraction id>][all][0].
+     *
+     * @return array|false ['attraction_order_data' => JSON] ([] when no attraction has questions), false on invalid answers (flash set)
+     */
+    private function _buildAttractionOrderData() {
+      $attraction_order_data = [];
+      foreach ($this->attractionsWithQuestionGroup as $attraction_id => $attraction) {
+        $QuestionGroupForm = new QuestionGroupForm($attraction['question_group']);
+        $qgroup_data = $QuestionGroupForm->getOrderData((array)$this->request->getData('question_group'), 'attraction-' . $attraction_id, 'all');
+        $answers = $qgroup_data['question_group'][0] ?? [];
+        if (!$QuestionGroupForm->validate($answers)) {
+            $str_errors = '<strong>' . h($attraction['title']) . '</strong><br>';
+            foreach ($QuestionGroupForm->getErrors() as $qgroup_field_name => $qgroup_error) {
+                $str_errors .= Inflector::humanize($qgroup_field_name) . ' ' . str_replace('This field','', h(reset($qgroup_error)) .'<br>');
+            }
+            $this->Flash->error($str_errors,['escape' => false]);
+            return false;
+        }
+        $attraction_order_data[$attraction['sku_id']] = ['question_group' => $answers];
+      }
+
+      return $attraction_order_data ? ['attraction_order_data' => json_encode($attraction_order_data)] : [];
     }
 
     private function _buildOrderItemData($ticket_info, $tickets_with_question_group, $no) {
